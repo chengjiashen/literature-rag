@@ -1,0 +1,7 @@
+# Direct dependencies for Literature RAG (Python 3.12)
+python-dotenv==1.2.5
+PyMuPDF==1.26.6
+psycopg[binary]==3.3.11
+pgvector==0.5.1
+numpy==2.6.0
+openai==2.54.0
