@@ -6,12 +6,12 @@ A Python and PostgreSQL pipeline for asking questions about a specific academic 
 
 ## How it works
 
-| Stage | What it does |
-| --- | --- |
-| [Check PDF paths](01_check_pdf_paths.py) | Reports missing files for documents already registered in PostgreSQL. |
-| [Parse PDFs](02_pdf_to_sections_chunks.py) | Extracts text with PyMuPDF, detects section headings and splits text into overlapping chunks. |
-| [Generate embeddings](03_generate_embeddings.py) | Batches text for the OpenAI embeddings API, checks vector dimensions and saves the results in pgvector. |
-| [Ask a question](04_paper_rag.py) | Searches within the selected paper by cosine distance, reranks passages by section and question type, and combines neighboring chunks. The model receives these passages and instructions to cite section titles and chunk IDs. |
+| Stage | Script | What it does |
+| --- | --- | --- |
+| Check PDF paths | [`01_check_pdf_paths.py`](01_check_pdf_paths.py) | Reports missing PDF files using the paths registered in PostgreSQL. |
+| Parse PDFs | [`02_pdf_to_sections_chunks.py`](02_pdf_to_sections_chunks.py) | Extracts text, identifies sections and saves overlapping chunks. Skips unchanged documents after a successful parse. |
+| Generate embeddings | [`03_generate_embeddings.py`](03_generate_embeddings.py) | Generates missing vectors in batches, checks their dimensions and stores them in PostgreSQL with pgvector. |
+| Ask a question | [`04_paper_rag.py`](04_paper_rag.py) | Retrieves and reranks passages from the selected paper, adds nearby text and asks the model to cite sections and chunk IDs. |
 
 PostgreSQL stores the bibliography in `papers`, `authors` and `paper_authors`. Each registered PDF has a row in `documents`. The `sections` and `chunks` tables connect extracted text and vectors back to the source document.
 
