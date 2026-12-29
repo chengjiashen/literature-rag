@@ -4,6 +4,10 @@ A Python and PostgreSQL pipeline for asking questions about a specific academic 
 
 > **Project status — Work in progress.** The local pipeline supports PDF parsing, embedding generation and question answering. The included demo covers ingestion and embeddings. A reproducible question-answering example and automated checks across the full pipeline are still on the roadmap.
 
+## Tech stack
+
+Python 3.12 and PyMuPDF handle extraction and chunking. Psycopg connects to PostgreSQL 17, where pgvector stores and searches embeddings. The OpenAI API generates embeddings and answers.
+
 ## How it works
 
 | Stage | Script | What it does |
@@ -26,24 +30,30 @@ The parser tracks each PDF by its contents and the rules used to process it. Thi
 | The replacement PDF is unreadable | The parser records the failure and keeps the previous successful chunks and fingerprint. |
 | An embedding job stops between batches | Completed batches remain in PostgreSQL. The next run picks up valid chunks that still need vectors. |
 
-## Run the parser tests locally
+## Project structure
 
-Start with Python 3.12 in a virtual environment. From the repository root, run the 20 [parser tests](tests/test_incremental_parser.py) using generated PDFs and a simulated database connection. This step works without PostgreSQL or an API key.
+The four scripts above run from the repository root. They share [config.py](config.py) for settings and [database.py](database.py) for PostgreSQL connections.
+
+| Directory | Contents |
+| --- | --- |
+| [`migrations/`](migrations/) | SQL scripts for the initial schema and document processing metadata. |
+| [`tests/`](tests/) | Offline regression tests for incremental parsing and error handling. |
+| [`tools/`](tools/) | A utility that generates and registers a sample PDF for the ingestion demo. |
+
+## Install dependencies and run the parser tests
+
+Activate a Python 3.12 virtual environment. From the repository root, install the versions listed in [requirements.txt](requirements.txt) and run the 20 [parser tests](tests/test_incremental_parser.py). These tests use generated PDFs and a simulated database connection, so you can run them without PostgreSQL or an API key.
 
 ```bash
-python -m pip install PyMuPDF python-dotenv
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p "test_incremental_parser.py" -v
 ```
 
-## Try the demo
+## Run the sample ingestion pipeline
+
+The demo generates its own two-page PDF. You can try parsing and repeat runs with a local database. Generating embeddings in step 3 also requires an OpenAI API key.
 
 ### 1. Set up a development database
-
-Install the remaining Python packages in the same environment.
-
-```bash
-python -m pip install "psycopg[binary]" pgvector numpy openai
-```
 
 Use PostgreSQL 17 with the pgvector extension available on the server. Create an empty database named `literature_rag_dev`. In pgAdmin, open the Query Tool for that database and run these scripts once, in order.
 
@@ -79,7 +89,7 @@ In a local run, the sample produced four chunks. The first embedding run saved f
 
 Omit `--document-id` to process all registered documents in the parser or all eligible pending chunks in the embedding job.
 
-### 4. Ask a question about a registered paper
+## Ask a question about a registered paper
 
 The demo creates paper and document records only. The question-answering script also needs an author linked to the paper through `paper_authors`. Use a paper with that link and searchable chunks. Set `GENERATION_MODEL` in `.env` to a model available to your account that supports the Responses API and the reasoning setting in [config.py](config.py).
 
@@ -94,4 +104,4 @@ Enter the author’s surname and publication year, select the paper if several m
 - [ ] Link the demo paper to a sample author and verify retrieval against a known passage.
 - [ ] Run parser tests on GitHub Actions and add tests for single-document embedding jobs.
 - [ ] Verify rollback after a failed chunk insert against a real PostgreSQL database.
-- [ ] Pin dependencies and reproduce the full workflow in a clean environment.
+- [ ] Reproduce the full workflow in a clean environment.
