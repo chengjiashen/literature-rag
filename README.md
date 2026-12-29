@@ -1,29 +1,32 @@
 # Literature RAG
 
-A Python and PostgreSQL pipeline for asking questions about a specific academic paper. Select a paper by author and year, ask a question, and trace the answer back to the sections and text chunks used as evidence.
+Select a paper by author and year, ask a question, and trace the answer back to specific passages in that paper.
 
-> **Project status — Work in progress.** The local pipeline supports PDF parsing, embedding generation and question answering. The included demo covers ingestion and embeddings. A reproducible question-answering example and automated checks across the full pipeline are still on the roadmap.
+**Work in progress** · Python 3.12 · PostgreSQL 17 · pgvector · PyMuPDF · OpenAI API
 
-## Tech stack
+## Example
 
-Python 3.12 and PyMuPDF handle extraction and chunking. Psycopg connects to PostgreSQL 17, where pgvector stores and searches embeddings. The OpenAI API generates embeddings and answers.
+Magali Paquot (2019). [*The phraseological dimension in interlanguage complexity research*](https://doi.org/10.1177/0267658317694221).
+
+**How many texts were used in this study?**
+
+> The study used **98 learner texts**—research papers written by French EFL learners. `[Section: Data | Chunks: 1119]`
+
+This answer came from a local run of `paper_search.py`. The [paper’s Data section](https://www.researchgate.net/publication/313108680_The_phraseological_dimension_in_interlanguage_complexity_research) confirms the count. Chunk IDs are local to each database.
 
 ## How it works
 
-| Stage | Script | What it does |
-| --- | --- | --- |
-| Check PDF paths | [`01_check_pdf_paths.py`](01_check_pdf_paths.py) | Reports missing PDF files using the paths registered in PostgreSQL. |
-| Parse PDFs | [`02_pdf_to_sections_chunks.py`](02_pdf_to_sections_chunks.py) | Extracts text, identifies sections and saves overlapping chunks. Skips unchanged documents after a successful parse. |
-| Generate embeddings | [`03_generate_embeddings.py`](03_generate_embeddings.py) | Generates missing vectors in batches, checks their dimensions and stores them in PostgreSQL with pgvector. |
-| Ask a question | [`04_paper_rag.py`](04_paper_rag.py) | Retrieves and reranks passages from the selected paper, adds nearby text and asks the model to cite sections and chunk IDs. |
+| Script | Purpose |
+| --- | --- |
+| [`01_check_pdf_paths.py`](01_check_pdf_paths.py) | Flag missing PDFs registered in PostgreSQL. |
+| [`02_pdf_to_sections_chunks.py`](02_pdf_to_sections_chunks.py) | Split PDFs into sections and overlapping chunks. Skip unchanged files and preserve the last successful parse if a replacement fails. |
+| [`03_generate_embeddings.py`](03_generate_embeddings.py) | Generate missing embeddings in batches and store them in pgvector. |
+| [`04_paper_rag.py`](04_paper_rag.py) | Rerank passages from the selected paper, add nearby context and generate an answer with section and chunk citations. |
 
-## Database schema
+<details>
+<summary><strong>Database schema</strong> · 6 tables and 8 foreign keys</summary>
 
-A paper can have several authors, and an author can write several papers. The `paper_authors` table records each pair once and stores the order in which the authors appear on the paper.
-
-Each retrieved passage comes from `chunks`. Its `paper_id` ties it to the selected paper, `document_id` identifies the source PDF, and `section_id` points to the section when available.
-
-The diagram shows selected columns and all eight foreign key relationships. **PK** marks a primary key, **FK** a foreign key, and **UK** a unique key.
+`paper_authors` links authors to papers. Each chunk can point back to its paper, PDF and section.
 
 ```mermaid
 erDiagram
@@ -79,89 +82,55 @@ erDiagram
     }
 ```
 
-## What happens when a paper changes?
+</details>
 
-The parser tracks each PDF by its contents and the rules used to process it. This lets a researcher rerun the pipeline after replacing a file, even when the filename stays the same.
+## Quick start
 
-| Scenario | Pipeline behavior |
-| --- | --- |
-| The same PDF is processed twice | The second run skips parsing if the previous run succeeded, the file fingerprint and parser version match, and sections and chunks still exist. |
-| A revised PDF replaces the original | The parser rebuilds that document’s sections and chunks in one transaction. Run the embedding step again to index the new chunks. |
-| The replacement PDF is unreadable | The parser records the failure and keeps the previous successful chunks and fingerprint. |
-| An embedding job stops between batches | Completed batches remain in PostgreSQL. The next run picks up valid chunks that still need vectors. |
-
-## Project structure
-
-The four scripts above run from the repository root. They share [config.py](config.py) for settings and [database.py](database.py) for PostgreSQL connections.
-
-| Directory | Contents |
-| --- | --- |
-| [`migrations/`](migrations/) | SQL scripts for the initial schema and document processing metadata. |
-| [`tests/`](tests/) | Offline regression tests for incremental parsing and error handling. |
-| [`tools/`](tools/) | A utility that generates and registers a sample PDF for the ingestion demo. |
-
-## Install dependencies and run the parser tests
-
-Activate a Python 3.12 virtual environment. From the repository root, install the versions listed in [requirements.txt](requirements.txt) and run the 20 [parser tests](tests/test_incremental_parser.py). These tests use generated PDFs and a simulated database connection, so you can run them without PostgreSQL or an API key.
+In a Python 3.12 virtual environment, run these commands from the repository root. The parser tests need no database or API key.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p "test_incremental_parser.py" -v
 ```
 
-## Run the sample ingestion pipeline
+<details>
+<summary><strong>Try the demo</strong> · Use a generated PDF without downloading the paper above</summary>
 
-The demo generates its own two-page PDF. You can try parsing and repeat runs with a local database. Generating embeddings in step 3 also requires an OpenAI API key.
+Copy [.env.example](.env.example) to `.env`. Follow [steps 1 and 2 of the test guide](INCREMENTAL_TEST_GUIDE.md#1-set-up-the-test-database) to set up `literature_rag_dev` and parse the sample PDF twice. Expect `processed` on the first run and `skipped` on the second.
 
-### 1. Set up a development database
+To try question answering, link a fictional author to the sample paper. Run this SQL in pgAdmin on `literature_rag_dev`.
 
-Use PostgreSQL 17 with the pgvector extension available on the server. Create an empty database named `literature_rag_dev`. In pgAdmin, open the Query Tool for that database and run these scripts once, in order.
-
-1. [001_initial_schema.sql](migrations/001_initial_schema.sql) creates the tables and enables the vector extension.
-2. [002_add_document_processing_metadata.sql](migrations/002_add_document_processing_metadata.sql) adds parser status, file fingerprints, timestamps and error details.
-
-Copy [.env.example](.env.example) to `.env` in the repository root. Set `DB_NAME=literature_rag_dev` and fill in `DB_HOST`, `DB_PORT`, `DB_USER` and `DB_PASSWORD`. Keep credentials local.
-
-### 2. Parse a sample paper twice
-
-```bash
-python tools/prepare_incremental_demo.py
+```sql
+WITH demo AS (
+    SELECT p.paper_id
+    FROM public.papers AS p
+    WHERE p.paper_key = '__incremental_demo_v1__'
+      AND NOT EXISTS (
+          SELECT 1 FROM public.paper_authors AS pa
+          WHERE pa.paper_id = p.paper_id
+      )
+), new_author AS (
+    INSERT INTO public.authors (full_name, family_name)
+    SELECT 'Alex Demo', 'Demo' FROM demo
+    RETURNING author_id
+)
+INSERT INTO public.paper_authors (paper_id, author_id, author_order)
+SELECT demo.paper_id, new_author.author_id, 1
+FROM demo CROSS JOIN new_author;
 ```
 
-The [demo helper](tools/prepare_incremental_demo.py) creates a two-page PDF and prints its document ID. Replace `1` below with that ID. Run the parser twice without changing the PDF.
-
-```bash
-python 02_pdf_to_sections_chunks.py --document-id 1
-python 02_pdf_to_sections_chunks.py --document-id 1
-```
-
-For a new document, expect `result=processed` followed by `result=skipped`. The [incremental test guide](INCREMENTAL_TEST_GUIDE.md) also walks through a revised PDF, a broken file and recovery.
-
-### 3. Generate embeddings
-
-Set `OPENAI_API_KEY` and replace the `EMBEDDING_MODEL` placeholder in `.env` with a model that supports 1,536 dimensions, such as `text-embedding-3-small`. This step sends chunk text to the API.
+In `.env`, set `OPENAI_API_KEY`, `EMBEDDING_MODEL=text-embedding-3-small` and a `GENERATION_MODEL` compatible with the Responses API and the [reasoning setting](config.py). The following commands send text to OpenAI and may incur charges. Replace `1` with the sample document ID.
 
 ```bash
 python 03_generate_embeddings.py --document-id 1
-```
-
-In a local run, the sample produced four chunks. The first embedding run saved four vectors. Running the same command again reported `No valid chunks require embeddings.`
-
-Omit `--document-id` to process all registered documents in the parser or all eligible pending chunks in the embedding job.
-
-## Ask a question about a registered paper
-
-The demo creates paper and document records only. The question-answering script also needs an author linked to the paper through `paper_authors`. Use a paper with that link and searchable chunks. Set `GENERATION_MODEL` in `.env` to a model available to your account that supports the Responses API and the reasoning setting in [config.py](config.py).
-
-```bash
 python 04_paper_rag.py
 ```
 
-Enter the author’s surname and publication year, select the paper if several match, then ask a question such as *How did the authors select their participants?* The terminal shows the chunk IDs supplied to the model so you can check the answer against the source text.
+Enter `Demo` and `2026`, then ask *What should happen if the same PDF is processed again without any changes?* The answer should cite **Results** and say to skip the unchanged PDF.
+
+</details>
 
 ## Roadmap
 
-- [ ] Link the demo paper to a sample author and verify retrieval against a known passage.
-- [ ] Run parser tests on GitHub Actions and add tests for single-document embedding jobs.
-- [ ] Verify rollback after a failed chunk insert against a real PostgreSQL database.
-- [ ] Reproduce the full workflow in a clean environment.
+- Verify the sample answer and citation with a live model.
+- Automate parser, embedding and database rollback tests.
