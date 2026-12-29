@@ -17,7 +17,67 @@ Python 3.12 and PyMuPDF handle extraction and chunking. Psycopg connects to Post
 | Generate embeddings | [`03_generate_embeddings.py`](03_generate_embeddings.py) | Generates missing vectors in batches, checks their dimensions and stores them in PostgreSQL with pgvector. |
 | Ask a question | [`04_paper_rag.py`](04_paper_rag.py) | Retrieves and reranks passages from the selected paper, adds nearby text and asks the model to cite sections and chunk IDs. |
 
-PostgreSQL stores the bibliography in `papers`, `authors` and `paper_authors`. Each registered PDF has a row in `documents`. The `sections` and `chunks` tables connect extracted text and vectors back to the source document.
+## Database schema
+
+A paper can have several authors, and an author can write several papers. The `paper_authors` table records each pair once and stores the order in which the authors appear on the paper.
+
+Each retrieved passage comes from `chunks`. Its `paper_id` ties it to the selected paper, `document_id` identifies the source PDF, and `section_id` points to the section when available.
+
+The diagram shows selected columns and all eight foreign key relationships. **PK** marks a primary key, **FK** a foreign key, and **UK** a unique key.
+
+```mermaid
+erDiagram
+    authors ||--o{ paper_authors : "receives credit"
+    papers ||--o{ paper_authors : "lists authors"
+    papers |o..o{ documents : "has files"
+    papers |o..o{ sections : "has sections"
+    papers |o..o{ chunks : "has passages"
+    documents |o..o{ chunks : "provides text"
+    sections |o..o{ chunks : "groups"
+    sections }o..o| documents : "extracted from"
+
+    authors {
+        integer author_id PK
+        text full_name
+        text family_name
+    }
+    paper_authors {
+        integer paper_id PK, FK
+        integer author_id PK, FK
+        integer author_order
+    }
+    papers {
+        integer paper_id PK
+        text paper_key UK
+        text title
+        integer publication_year
+        text doi
+    }
+    documents {
+        integer document_id PK
+        integer paper_id FK
+        text file_path
+        text parse_status
+        text parsed_file_sha256
+        text parse_pipeline_version
+    }
+    sections {
+        integer section_id PK
+        integer paper_id FK
+        integer document_id FK
+        text section_title
+        integer section_order
+    }
+    chunks {
+        integer chunk_id PK
+        integer paper_id FK
+        integer document_id FK
+        integer section_id FK
+        integer chunk_order
+        text chunk_text
+        vector(1536) embedding
+    }
+```
 
 ## What happens when a paper changes?
 
